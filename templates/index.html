@@ -1,0 +1,853 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Distributed Queue Dashboard</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+  <style>
+    body {
+      background: linear-gradient(120deg, #f3f9ff 0%, #fdf7ee 100%);
+      min-height: 100vh;
+    }
+    .page-shell {
+      max-width: 1200px;
+      margin: 2rem auto;
+    }
+    .panel {
+      border: 0;
+      border-radius: 1rem;
+      box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, 0.08);
+    }
+    .mono {
+      font-family: "Consolas", "Courier New", monospace;
+      font-size: 0.9rem;
+    }
+    .status-pill {
+      border-radius: 999px;
+      padding: 0.2rem 0.6rem;
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .status-success { background: #d1fae5; color: #065f46; }
+    .status-failed { background: #fee2e2; color: #991b1b; }
+    .status-running { background: #dbeafe; color: #1e3a8a; }
+    .status-pending { background: #fef3c7; color: #92400e; }
+    .status-other { background: #e5e7eb; color: #374151; }
+    .status-busy { background: #dbeafe; color: #1e3a8a; }
+    .status-idle { background: #d1fae5; color: #065f46; }
+    .status-offline { background: #fee2e2; color: #991b1b; }
+    .status-dead { background: #fecaca; color: #7f1d1d; }
+    .util-bar { height: 6px; border-radius: 3px; background: #e5e7eb; overflow: hidden; min-width: 60px; }
+    .util-fill { height: 100%; border-radius: 3px; background: linear-gradient(90deg, #34d399, #3b82f6); transition: width 0.4s ease; }
+    .pipeline-container {
+      position: relative;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 2rem;
+      background: #fff;
+      border-radius: 1rem;
+      overflow: hidden;
+    }
+    .pipeline-node {
+      position: relative;
+      background: #f8fafc;
+      border: 2px solid #e2e8f0;
+      border-radius: 0.5rem;
+      padding: 1rem;
+      text-align: center;
+      font-weight: 600;
+      min-width: 120px;
+      z-index: 10;
+    }
+    .pipeline-node.outcomes {
+      display: flex;
+      flex-direction: column;
+      gap: 1rem;
+      border: none;
+      background: none;
+      padding: 0;
+      min-width: auto;
+    }
+    .outcome-node {
+      background: #f8fafc;
+      border: 2px solid #e2e8f0;
+      border-radius: 0.5rem;
+      padding: 0.5rem 1rem;
+      font-size: 0.9rem;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .outcome-node:hover {
+      filter: brightness(0.95);
+    }
+    .outcome-node.active-filter {
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.5);
+      background-color: #f1f5f9;
+    }
+    @keyframes pulse-anim {
+      0% { transform: scale(1); }
+      50% { transform: scale(1.1); }
+      100% { transform: scale(1); }
+    }
+    .pulse {
+      animation: pulse-anim 0.3s ease-out;
+    }
+    .pipeline-path {
+      position: absolute;
+      top: 50%;
+      left: 2rem;
+      right: 2rem;
+      height: 2px;
+      background: #e2e8f0;
+      z-index: 1;
+      transform: translateY(-50%);
+    }
+    .pipeline-badge {
+      position: absolute;
+      top: -10px;
+      right: -10px;
+      background: #3b82f6;
+      color: white;
+      border-radius: 999px;
+      padding: 0.2rem 0.6rem;
+      font-size: 0.75rem;
+      font-weight: bold;
+      border: 2px solid white;
+    }
+    .task-dot {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      z-index: 20;
+      transition: transform 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+      box-shadow: 0 0 8px rgba(0,0,0,0.3);
+    }
+    .worker-pipeline-card {
+      background: #f8fafc;
+      border: 2px solid #e2e8f0;
+      border-radius: 0.5rem;
+      padding: 0.5rem;
+      font-size: 0.85rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+      min-width: 140px;
+      text-align: left;
+    }
+  </style>
+</head>
+<body>
+  <div class="container-fluid page-shell">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+      <div>
+        <h1 class="h3 mb-1">Distributed Queue Dashboard</h1>
+        <p class="text-muted mb-0">Live view of metrics, workers, and tasks</p>
+      </div>
+      <div class="text-end">
+        <div class="small text-muted">Auto-refresh: every 3 seconds</div>
+        <div id="lastRefresh" class="mono">Last refresh: never</div>
+      </div>
+    </div>
+
+    <div id="alertBox" class="alert d-none" role="alert"></div>
+
+    <div class="card panel mb-4">
+      <div class="card-header bg-white">
+        <h2 class="h5 mb-0">Live Pipeline Activity</h2>
+      </div>
+      <div class="card-body">
+        <div class="pipeline-container" id="pipeline-container">
+          <div class="pipeline-path"></div>
+          
+          <div class="pipeline-node" id="node-api">
+            API
+          </div>
+          
+          <div class="pipeline-node" id="node-pg">
+            PostgreSQL
+          </div>
+          
+          <div class="pipeline-node" id="node-redis">
+            Redis Queue
+            <div class="pipeline-badge" id="badge-pending">0</div>
+          </div>
+          
+          <div class="pipeline-node outcomes" id="worker-pool-container">
+            <!-- Dynamic worker cards will be injected here -->
+          </div>
+          
+          <div class="pipeline-node outcomes">
+            <div class="outcome-node border-success text-success" id="node-success" onclick="toggleFilter('SUCCESS')">
+              Success <span class="badge bg-success" id="badge-success">0</span>
+            </div>
+            <div class="outcome-node border-warning text-warning" id="node-retry" onclick="toggleFilter('RETRY_PENDING')">
+              Retry <span class="badge bg-warning" id="badge-retry">0</span>
+            </div>
+            <div class="outcome-node border-danger text-danger" id="node-dead" onclick="toggleFilter('FAILED')">
+              Dead Letter <span class="badge bg-danger" id="badge-dead">0</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card panel mb-4">
+      <div class="card-header bg-white">
+        <h2 class="h5 mb-0">Submit Task</h2>
+      </div>
+      <div class="card-body">
+        <form id="taskForm" class="row g-3">
+          <div class="col-md-4">
+            <label class="form-label" for="type">Job Type</label>
+            <select id="type" name="type" class="form-select" required>
+              <option value="email" selected>email</option>
+              <option value="image_resize">image_resize</option>
+              <option value="pdf_processing">pdf_processing</option>
+              <option value="data_import">data_import</option>
+              <option value="report_generation">report_generation</option>
+              <option value="video_transcoding">video_transcoding</option>
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label" for="task_key">Task Key (optional)</label>
+            <input id="task_key" name="task_key" class="form-control" placeholder="unique-task-key">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label" for="dependency_ids">Dependency IDs (optional)</label>
+            <input id="dependency_ids" name="dependency_ids" class="form-control" placeholder="1,2,3">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label" for="task_name">Task Name (optional)</label>
+            <input id="task_name" name="task_name" class="form-control" placeholder="Short human-readable name">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label" for="priority">Priority</label>
+            <select id="priority" name="priority" class="form-select">
+              <option value="low">Low</option>
+              <option value="normal" selected>Normal</option>
+              <option value="high">High</option>
+            </select>
+          </div>
+          <div class="col-md-4">
+            <label class="form-label" for="timeout">Timeout (HH:MM:SS)</label>
+            <input type="text" id="timeout" name="timeout" class="form-control" placeholder="00:02:00">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label" for="max_retries">Max Retries</label>
+            <input type="number" id="max_retries" name="max_retries" class="form-control" value="3" min="0">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label" for="retry_delay">Retry Delay (sec)</label>
+            <input type="number" id="retry_delay" name="retry_delay" class="form-control" value="60" min="0">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label" for="scheduled_time">Scheduled Time</label>
+            <input type="datetime-local" id="scheduled_time" name="scheduled_time" class="form-control">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label" for="tags">Tags (comma-separated)</label>
+            <input type="text" id="tags" name="tags" class="form-control" placeholder="email, welcome">
+          </div>
+          <div class="col-12">
+            <label class="form-label" for="payload">Payload (JSON)</label>
+            <textarea id="payload" name="payload" class="form-control mono" rows="4" required>{"to": "user@example.com", "subject": "Welcome!"}</textarea>
+          </div>
+          <div class="col-12 d-flex gap-2">
+            <button type="submit" class="btn btn-primary">Submit Job</button>
+            <button type="button" id="refreshNow" class="btn btn-outline-secondary">Refresh Now</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="card panel mb-4">
+      <div class="card-header bg-white">
+        <h2 class="h5 mb-0">Queue Metrics</h2>
+      </div>
+      <div class="card-body table-responsive">
+        <table class="table table-striped table-hover align-middle mb-0" id="metricsTable">
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th class="text-end">Count</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card panel mb-4">
+      <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <h2 class="h5 mb-0">Workers</h2>
+        <div class="form-check form-switch mb-0">
+          <input class="form-check-input" type="checkbox" id="showOfflineToggle">
+          <label class="form-check-label small text-muted" for="showOfflineToggle">Show Offline</label>
+        </div>
+      </div>
+      <div class="card-body table-responsive">
+        <table class="table table-striped table-hover align-middle mb-0" id="workersTable">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>State</th>
+              <th>Current Task</th>
+              <th class="text-end">Completed</th>
+              <th class="text-end">Failed</th>
+              <th>Uptime</th>
+              <th>Last Heartbeat</th>
+              <th>Utilization</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card panel mb-5">
+      <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <h2 class="h5 mb-0">Tasks</h2>
+        <span class="text-muted small">Newest first</span>
+      </div>
+      <div class="card-body table-responsive">
+        <table class="table table-striped table-hover align-middle mb-0" id="tasksTable">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name / Type</th>
+              <th>Status</th>
+              <th>Priority</th>
+              <th>Progress</th>
+              <th>Exec Time</th>
+              <th>Retries</th>
+              <th>Scheduled / Tags</th>
+              <th>Worker</th>
+              <th>Task Key</th>
+              <th>Created</th>
+              <th>Result/Error</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card panel mb-5">
+      <div class="card-header bg-white d-flex justify-content-between align-items-center">
+        <h2 class="h5 mb-0">Activity Feed</h2>
+        <span class="text-muted small">Live stream</span>
+      </div>
+      <div class="card-body table-responsive">
+        <table class="table table-striped table-hover align-middle mb-0" id="activityTable">
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Event</th>
+              <th>Task ID</th>
+              <th>Worker ID</th>
+              <th>Details</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const metricsTableBody = document.querySelector("#metricsTable tbody");
+    const workersTableBody = document.querySelector("#workersTable tbody");
+    const tasksTableBody = document.querySelector("#tasksTable tbody");
+    const activityTableBody = document.querySelector("#activityTable tbody");
+    const alertBox = document.getElementById("alertBox");
+    const lastRefresh = document.getElementById("lastRefresh");
+    const taskForm = document.getElementById("taskForm");
+
+    let activeFilter = null;
+
+    function toggleFilter(filterType) {
+      if (activeFilter === filterType) {
+        activeFilter = null; // untoggle
+      } else {
+        activeFilter = filterType;
+      }
+      
+      document.querySelectorAll('.outcome-node').forEach(el => el.classList.remove('active-filter'));
+      const nSuccess = document.getElementById('node-success');
+      const nRetry = document.getElementById('node-retry');
+      const nDead = document.getElementById('node-dead');
+      if (activeFilter === 'SUCCESS' && nSuccess) nSuccess.classList.add('active-filter');
+      if (activeFilter === 'RETRY_PENDING' && nRetry) nRetry.classList.add('active-filter');
+      if (activeFilter === 'FAILED' && nDead) nDead.classList.add('active-filter');
+      
+      // refresh instantly
+      loadTasks();
+    }
+
+    function showAlert(message, type = "danger") {
+      if (!alertBox) return;
+      alertBox.className = `alert alert-${type}`;
+      alertBox.textContent = message;
+    }
+
+    function clearAlert() {
+      if (!alertBox) return;
+      alertBox.className = "alert d-none";
+      alertBox.textContent = "";
+    }
+
+    function formatDate(value) {
+      if (!value) return "-";
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return String(value);
+      return date.toLocaleString();
+    }
+
+    function statusBadge(status) {
+      const normalized = String(status || "").toLowerCase();
+      let css = "status-other";
+      if (normalized.includes("success") || normalized === "completed") css = "status-success";
+      else if (normalized.includes("fail")) css = "status-failed";
+      else if (normalized.includes("run")) css = "status-running";
+      else if (normalized.includes("pend") || normalized.includes("retry")) css = "status-pending";
+      return `<span class="status-pill ${css}">${status || "unknown"}</span>`;
+    }
+
+    async function loadMetrics() {
+      const response = await fetch("/api/metrics");
+      if (!response.ok) throw new Error("Failed to load metrics");
+      const data = await response.json();
+
+      if (document.getElementById("badge-pending")) document.getElementById("badge-pending").textContent = data.pending ?? 0;
+      if (document.getElementById("badge-success")) document.getElementById("badge-success").textContent = data.success ?? 0;
+      if (document.getElementById("badge-retry")) document.getElementById("badge-retry").textContent = data.retry ?? 0;
+      if (document.getElementById("badge-dead")) document.getElementById("badge-dead").textContent = data.dead_letter ?? 0;
+
+      const metricRows = [
+        ["pending", data.pending ?? 0],
+        ["running", data.running ?? 0],
+        ["success", data.success ?? 0],
+        ["failed", data.failed ?? 0],
+        ["dead_letter", data.dead_letter ?? 0],
+      ];
+
+      if (metricsTableBody) {
+        metricsTableBody.innerHTML = metricRows
+          .map(([name, count]) => `
+            <tr>
+              <td class="mono">${name}</td>
+              <td class="text-end fw-bold">${count}</td>
+            </tr>
+          `)
+          .join("");
+      }
+    }
+
+    let showOffline = false;
+    let cachedWorkers = [];
+    const showOfflineToggle = document.getElementById("showOfflineToggle");
+    if (showOfflineToggle) {
+      showOfflineToggle.addEventListener("change", (e) => {
+        showOffline = e.target.checked;
+        renderWorkers();
+      });
+    }
+
+    function formatUptime(seconds) {
+      if (seconds == null) return "-";
+      const s = Math.floor(seconds);
+      if (s < 60) return `${s}s`;
+      if (s < 3600) return `${Math.floor(s / 60)}m ${s % 60}s`;
+      const h = Math.floor(s / 3600);
+      const m = Math.floor((s % 3600) / 60);
+      return `${h}h ${m}m`;
+    }
+
+    function workerStateBadge(worker) {
+      const status = String(worker.status || "").toUpperCase();
+      if (status === "OFFLINE" || status === "DEAD") {
+        const cls = status === "DEAD" ? "status-dead" : "status-offline";
+        return `<span class="status-pill ${cls}">${status}</span>`;
+      }
+      if (worker.busy) return '<span class="status-pill status-busy">BUSY</span>';
+      return '<span class="status-pill status-idle">IDLE</span>';
+    }
+
+    function renderWorkers() {
+      const activeCount = cachedWorkers.filter(w => w.busy).length;
+      if (document.getElementById("badge-active")) {
+        document.getElementById("badge-active").textContent = activeCount;
+      }
+
+      const filtered = showOffline ? cachedWorkers : cachedWorkers.filter(w => {
+        const s = String(w.status || "").toUpperCase();
+        return s !== "OFFLINE" && s !== "DEAD";
+      });
+
+      // Update Pipeline Worker Cards
+      const workerPoolContainer = document.getElementById("worker-pool-container");
+      if (workerPoolContainer) {
+        const pipelineWorkers = cachedWorkers.filter(w => {
+          const s = String(w.status || "").toUpperCase();
+          return s !== "OFFLINE" && s !== "DEAD";
+        });
+        
+        if (pipelineWorkers.length === 0) {
+          workerPoolContainer.innerHTML = `<div class="pipeline-node" id="node-worker">Worker Pool<div class="pipeline-badge">0</div></div>`;
+        } else {
+          workerPoolContainer.innerHTML = pipelineWorkers.map(w => `
+            <div class="worker-pipeline-card" id="node-worker-${w.id}">
+              <div class="d-flex justify-content-between align-items-center mb-1">
+                <span class="fw-bold mono">${w.name.split("-").slice(-2).join("-")}</span>
+                ${w.busy ? '<span style="width: 8px; height: 8px; background: #3b82f6; border-radius: 50%;" title="Busy"></span>' : '<span style="width: 8px; height: 8px; background: #22c55e; border-radius: 50%;" title="Idle"></span>'}
+              </div>
+              <div class="small text-muted text-truncate mono" style="max-width: 120px;">
+                ${w.current_task_id ? `#${w.current_task_id} (${w.current_task_type})` : 'Idle'}
+              </div>
+            </div>
+          `).join("");
+        }
+      }
+
+      if (workersTableBody) {
+        workersTableBody.innerHTML = filtered
+          .map((w) => `
+            <tr>
+              <td>${w.id}</td>
+              <td class="mono">${w.name}</td>
+              <td>${workerStateBadge(w)}</td>
+              <td class="mono">${w.current_task_id != null ? `#${w.current_task_id} (${w.current_task_type || 'unknown'})` : '<span class="text-muted">-</span>'}</td>
+              <td class="text-end fw-bold">${w.completed_tasks}</td>
+              <td class="text-end fw-bold">${w.failed_tasks}</td>
+              <td>${formatUptime(w.uptime_seconds)}</td>
+              <td>${formatDate(w.last_heartbeat)}</td>
+              <td>
+                <div class="d-flex align-items-center gap-2">
+                  <div class="util-bar flex-grow-1"><div class="util-fill" style="width: ${w.utilization_percent}%"></div></div>
+                  <span class="mono small">${w.utilization_percent}%</span>
+                </div>
+              </td>
+            </tr>
+          `)
+          .join("");
+
+        if (filtered.length === 0) {
+          workersTableBody.innerHTML = `<tr><td colspan="9" class="text-muted">No workers ${showOffline ? 'registered' : 'online'}.</td></tr>`;
+        }
+      }
+    }
+
+    async function loadWorkers() {
+      const response = await fetch("/api/workers/details");
+      if (!response.ok) throw new Error("Failed to load workers");
+      cachedWorkers = await response.json();
+      renderWorkers();
+    }
+
+    async function loadTasks() {
+      const response = await fetch("/api/tasks");
+      if (!response.ok) throw new Error("Failed to load tasks");
+      let tasks = await response.json();
+
+      if (activeFilter) {
+        tasks = tasks.filter(t => (t.status || "").toUpperCase() === activeFilter);
+      }
+
+      if (tasksTableBody) {
+        tasksTableBody.innerHTML = tasks
+          .map((task) => {
+            let progressHtml = '-';
+            if (task.status.toUpperCase() === 'RUNNING') {
+              progressHtml = `
+                <div class="progress" style="height: 15px; width: 80px;" title="${task.progress}%">
+                  <div class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar" style="width: ${task.progress}%" aria-valuenow="${task.progress}" aria-valuemin="0" aria-valuemax="100">${task.progress}%</div>
+                </div>
+              `;
+            } else if (task.status.toUpperCase() === 'SUCCESS') {
+              progressHtml = '<span class="text-success fw-bold">100%</span>';
+            }
+            
+            let execTimeHtml = '-';
+            if (task.execution_time_sec != null) {
+              execTimeHtml = `${task.execution_time_sec.toFixed(1)}s`;
+            }
+
+            const meta = task.payload?._meta || {};
+            const taskName = meta.task_name ? `<div class="fw-bold">${meta.task_name}</div>` : '';
+            const priorityBadge = meta.priority === 'high' ? '<span class="badge bg-danger">High</span>' : (meta.priority === 'low' ? '<span class="badge bg-secondary">Low</span>' : '<span class="badge bg-primary">Normal</span>');
+            const timeoutStr = meta.timeout ? `<div class="small text-muted">Timeout: ${meta.timeout}</div>` : '';
+            const scheduledStr = meta.scheduled_time ? `<div class="small text-muted">Sched: ${formatDate(meta.scheduled_time)}</div>` : '';
+            const maxRetries = meta.max_retries != null ? meta.max_retries : 3;
+            const tagsStr = (meta.tags && meta.tags.length > 0) ? `<div class="mt-1">` + meta.tags.map(t => `<span class="badge bg-light text-dark border me-1">${t}</span>`).join('') + `</div>` : '';
+
+            return `
+            <tr>
+              <td>${task.id}</td>
+              <td>${taskName}<span class="mono text-muted small">${task.type}</span></td>
+              <td>${statusBadge(task.status)}</td>
+              <td>${priorityBadge}</td>
+              <td>${progressHtml}</td>
+              <td>${execTimeHtml}${timeoutStr}</td>
+              <td>${task.retries} / ${maxRetries}</td>
+              <td>${scheduledStr}${tagsStr}</td>
+              <td class="mono">${task.worker ? task.worker.name.split("-").slice(-2).join("-") : (task.worker_id ?? "-")}</td>
+              <td class="mono">${task.task_key ?? "-"}</td>
+              <td>${formatDate(task.created_at)}</td>
+              <td class="mono" style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                ${task.result ? JSON.stringify(task.result) : (task.error ? '<span class="text-danger">' + task.error + '</span>' : '-')}
+                ${(task.status || "").toUpperCase() === "FAILED" ? `<button class="btn btn-sm btn-outline-danger ms-2 py-0 px-2" onclick="requeueTask(${task.id})">Requeue</button>` : ''}
+              </td>
+            </tr>
+            `;
+          })
+          .join("");
+
+        if (tasks.length === 0) {
+          tasksTableBody.innerHTML = `<tr><td colspan="8" class="text-muted">No tasks available${activeFilter ? ' matching filter' : ''}.</td></tr>`;
+        }
+      }
+    }
+
+    async function requeueTask(taskId) {
+      if (!confirm(`Requeue task #${taskId}?`)) return;
+      try {
+        const res = await fetch(`/api/tasks/${taskId}/requeue`, { method: 'POST' });
+        if (!res.ok) {
+          const data = await res.json().catch(()=>({}));
+          throw new Error(data.detail || "Failed to requeue");
+        }
+        showAlert(`Task #${taskId} requeued successfully.`, "success");
+        refreshAll();
+      } catch (err) {
+        showAlert(err.message, "danger");
+      }
+    }
+
+    let metricsDebounceTimer;
+    function triggerImmediateMetrics() {
+      clearTimeout(metricsDebounceTimer);
+      metricsDebounceTimer = setTimeout(() => {
+        loadMetrics();
+        loadWorkers();
+        loadTasks();
+      }, 100);
+    }
+
+    let lastSeenActivityId = 0;
+
+    function animateTask(startId, endId, color) {
+      const container = document.getElementById("pipeline-container");
+      if (!container) return;
+
+      let startEl = document.getElementById(startId);
+      let endEl = document.getElementById(endId);
+      
+      // Fallback for missing dynamic worker nodes
+      if (!startEl) startEl = document.getElementById("worker-pool-container");
+      if (!endEl) endEl = document.getElementById("worker-pool-container");
+      
+      if (!startEl || !endEl) return;
+
+      const containerRect = container.getBoundingClientRect();
+      const startRect = startEl.getBoundingClientRect();
+      const endRect = endEl.getBoundingClientRect();
+
+      const startX = startRect.left - containerRect.left + startRect.width / 2 - 6;
+      const startY = startRect.top - containerRect.top + startRect.height / 2 - 6;
+      
+      const endX = endRect.left - containerRect.left + endRect.width / 2 - 6;
+      const endY = endRect.top - containerRect.top + endRect.height / 2 - 6;
+
+      const dot = document.createElement("div");
+      dot.className = "task-dot";
+      dot.style.backgroundColor = color;
+      dot.style.left = startX + "px";
+      dot.style.top = startY + "px";
+      
+      container.appendChild(dot);
+      
+      // Force reflow
+      void dot.offsetWidth;
+      
+      dot.style.transform = `translate(${endX - startX}px, ${endY - startY}px)`;
+      
+      setTimeout(() => {
+        dot.remove();
+        if (endEl && (endEl.classList.contains("outcome-node") || endId === "node-redis" || endId.startsWith("node-worker"))) {
+          endEl.classList.remove("pulse");
+          void endEl.offsetWidth; // reset animation
+          endEl.classList.add("pulse");
+        }
+        triggerImmediateMetrics();
+      }, 600);
+    }
+
+    async function loadActivities() {
+      const response = await fetch("/api/activities");
+      if (!response.ok) throw new Error("Failed to load activities");
+      const activities = await response.json();
+
+      if (lastSeenActivityId === 0 && activities.length > 0) {
+        lastSeenActivityId = activities[0].id;
+      } else if (activities.length > 0) {
+        const newActivities = activities.filter(a => a.id > lastSeenActivityId).reverse();
+        if (newActivities.length > 0) {
+          lastSeenActivityId = newActivities[newActivities.length - 1].id;
+          newActivities.forEach((act, idx) => {
+            setTimeout(() => {
+              if (act.event_type === "created") {
+                animateTask("node-api", "node-pg", "#3b82f6");
+              } else if (act.event_type === "queued") {
+                animateTask("node-pg", "node-redis", "#8b5cf6");
+              } else if (act.event_type === "picked") {
+                animateTask("node-redis", "node-worker-" + act.worker_id, "#eab308");
+              } else if (act.event_type === "completed") {
+                animateTask("node-worker-" + act.worker_id, "node-success", "#22c55e");
+              } else if (act.event_type === "retry") {
+                animateTask("node-worker-" + act.worker_id, "node-retry", "#f59e0b");
+              } else if (act.event_type === "failed" || act.event_type === "dead-letter") {
+                animateTask("node-worker-" + act.worker_id, "node-dead", "#ef4444");
+              }
+            }, idx * 150); // Stagger animations slightly
+          });
+        }
+      }
+
+      if (activityTableBody) {
+        activityTableBody.innerHTML = activities
+          .map((act) => `
+            <tr>
+              <td>${formatDate(act.timestamp)}</td>
+              <td><span class="status-pill status-other fw-bold">${act.event_type}</span></td>
+              <td>${act.task_id ?? "-"}</td>
+              <td>${act.worker_id ?? "-"}</td>
+              <td class="mono" style="max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                ${act.details ? JSON.stringify(act.details) : "-"}
+              </td>
+            </tr>
+          `)
+          .join("");
+
+        if (activities.length === 0) {
+          activityTableBody.innerHTML = `<tr><td colspan="5" class="text-muted">No activity yet.</td></tr>`;
+        }
+      }
+    }
+
+    async function refreshAll() {
+      try {
+        await Promise.all([loadMetrics(), loadWorkers(), loadTasks(), loadActivities()]);
+        if (lastRefresh) lastRefresh.textContent = `Last refresh: ${new Date().toLocaleTimeString()}`;
+        clearAlert();
+      } catch (error) {
+        showAlert(error.message || "Failed to refresh dashboard data.");
+      }
+    }
+
+    if (taskForm) {
+      taskForm.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        clearAlert();
+
+        let parsedPayload;
+        try {
+          parsedPayload = JSON.parse(document.getElementById("payload").value);
+        } catch (error) {
+          showAlert("Payload must be valid JSON.", "warning");
+          return;
+        }
+
+        const taskKeyEl = document.getElementById("task_key");
+        const dependencyIdsEl = document.getElementById("dependency_ids");
+        const typeEl = document.getElementById("type");
+        
+        const taskKeyInput = taskKeyEl ? taskKeyEl.value.trim() : "";
+        const dependencyIdsInput = dependencyIdsEl ? dependencyIdsEl.value.trim() : "";
+        
+        const dependencyIds = dependencyIdsInput
+          ? dependencyIdsInput
+              .split(",")
+              .map((s) => s.trim())
+              .filter((s) => s.length > 0)
+              .map((s) => Number(s))
+              .filter((n) => Number.isInteger(n) && n > 0)
+          : [];
+
+        const tagsInput = document.getElementById("tags") ? document.getElementById("tags").value : "";
+        const tags = tagsInput.split(",").map(t => t.trim()).filter(t => t.length > 0);
+
+        parsedPayload._meta = {
+          task_name: document.getElementById("task_name") ? document.getElementById("task_name").value.trim() : "",
+          priority: document.getElementById("priority") ? document.getElementById("priority").value : "normal",
+          timeout: document.getElementById("timeout") ? document.getElementById("timeout").value.trim() : "",
+          max_retries: document.getElementById("max_retries") ? Number(document.getElementById("max_retries").value) : 3,
+          retry_delay: document.getElementById("retry_delay") ? Number(document.getElementById("retry_delay").value) : 60,
+          scheduled_time: document.getElementById("scheduled_time") ? document.getElementById("scheduled_time").value : "",
+          tags: tags
+        };
+
+        const body = {
+          type: (typeEl ? typeEl.value.trim() : "") || "default",
+          payload: parsedPayload,
+        };
+
+        if (taskKeyInput) body.task_key = taskKeyInput;
+        if (dependencyIds.length > 0) body.dependency_ids = dependencyIds;
+
+        const response = await fetch("/api/tasks", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+
+        if (!response.ok) {
+          const detail = await response.json().catch(() => ({}));
+          const message = detail.detail || "Task creation failed.";
+          showAlert(message, "warning");
+          return;
+        }
+
+        taskForm.reset();
+        if (typeEl) typeEl.value = "email";
+        const payloadEl = document.getElementById("payload");
+        if (payloadEl) payloadEl.value = '{"to": "user@example.com", "subject": "Welcome!"}';
+        showAlert("Job submitted successfully.", "success");
+        await refreshAll();
+      });
+    }
+
+    // Auto-populate payload template when task type changes
+    const PAYLOAD_TEMPLATES = {
+      email: '{"to": "user@example.com", "subject": "Welcome!"}',
+      image_resize: '{"url": "https://example.com/image.png", "width": 800, "height": 600}',
+      pdf_processing: '{"file": "document.pdf", "action": "extract_text"}',
+      data_import: '{"source": "s3://bucket/data.csv", "table": "users"}',
+      report_generation: '{"type": "monthly_sales", "format": "excel"}',
+      video_transcoding: '{"source": "video.mp4", "resolution": "1080p", "codec": "h264"}'
+    };
+    const typeSelect = document.getElementById("type");
+    if (typeSelect) {
+      typeSelect.addEventListener("change", (e) => {
+        const payloadEl = document.getElementById("payload");
+        if (payloadEl && PAYLOAD_TEMPLATES[e.target.value] !== undefined) {
+          payloadEl.value = PAYLOAD_TEMPLATES[e.target.value];
+        }
+      });
+    }
+
+    const refreshNowBtn = document.getElementById("refreshNow");
+    if (refreshNowBtn) refreshNowBtn.addEventListener("click", refreshAll);
+
+    refreshAll();
+    setInterval(refreshAll, 3000);
+  </script>
+</body>
+</html>
