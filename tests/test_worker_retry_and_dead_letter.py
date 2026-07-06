@@ -19,7 +19,7 @@ def test_retry_with_exponential_backoff(
 
     monkeypatch.setattr(worker, "SessionLocal", session_factory)
     monkeypatch.setattr(worker, "dequeue", lambda: task.id)
-    monkeypatch.setattr(worker, "execute_placeholder_work", lambda _: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(worker, "execute_task_work", lambda db, task: (_ for _ in ()).throw(RuntimeError("boom")))
     monkeypatch.setattr(worker, "dead_letter", lambda _: 1)
 
     before = datetime.utcnow()
@@ -55,7 +55,7 @@ def test_mark_failed_and_send_to_dead_letter_after_max_retries(
     dead_letter_ids: list[int] = []
     monkeypatch.setattr(worker, "SessionLocal", session_factory)
     monkeypatch.setattr(worker, "dequeue", lambda: task.id)
-    monkeypatch.setattr(worker, "execute_placeholder_work", lambda _: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(worker, "execute_task_work", lambda db, task: (_ for _ in ()).throw(RuntimeError("boom")))
     monkeypatch.setattr(worker, "dead_letter", lambda task_id: dead_letter_ids.append(task_id) or 1)
 
     processed = worker.process_next_task(worker_id=1)

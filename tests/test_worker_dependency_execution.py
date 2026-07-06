@@ -25,7 +25,7 @@ def test_task_requeued_when_dependencies_not_completed(
     requeued_ids: list[int] = []
     monkeypatch.setattr(worker, "SessionLocal", session_factory)
     monkeypatch.setattr(worker, "dequeue", lambda: task.id)
-    monkeypatch.setattr(worker, "enqueue", lambda task_id: requeued_ids.append(task_id) or 1)
+    monkeypatch.setattr(worker, "enqueue", lambda task_id, priority=None: requeued_ids.append(task_id) or 1)
 
     processed = worker.process_next_task(worker_id=1)
 
@@ -53,7 +53,7 @@ def test_enqueue_ready_dependents_when_dependencies_satisfied(
     db_session.commit()
 
     enqueued_ids: list[int] = []
-    monkeypatch.setattr(worker, "enqueue", lambda task_id: enqueued_ids.append(task_id) or 1)
+    monkeypatch.setattr(worker, "enqueue", lambda task_id, priority=None: enqueued_ids.append(task_id) or 1)
 
     worker.enqueue_ready_dependents(db=db_session, completed_task_id=completed_parent.id)
 
