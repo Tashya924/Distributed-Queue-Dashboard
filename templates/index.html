@@ -406,7 +406,14 @@
 
     function formatDate(value) {
       if (!value) return "-";
-      const date = new Date(value);
+      let dateString = String(value).trim();
+      // Replace space with T for SQL timestamps
+      dateString = dateString.replace(" ", "T");
+      // Append Z to force UTC if timezone info is missing
+      if (dateString.includes("T") && !dateString.endsWith("Z") && !/[+-]\d{2}:?\d{2}$/.test(dateString)) {
+        dateString += "Z";
+      }
+      const date = new Date(dateString);
       if (Number.isNaN(date.getTime())) return String(value);
       return date.toLocaleString();
     }
@@ -784,13 +791,22 @@
         const tagsInput = document.getElementById("tags") ? document.getElementById("tags").value : "";
         const tags = tagsInput.split(",").map(t => t.trim()).filter(t => t.length > 0);
 
+        let scheduledTimeVal = "";
+        const schedInput = document.getElementById("scheduled_time");
+        if (schedInput && schedInput.value) {
+          const localDate = new Date(schedInput.value);
+          if (!Number.isNaN(localDate.getTime())) {
+            scheduledTimeVal = localDate.toISOString();
+          }
+        }
+
         parsedPayload._meta = {
           task_name: document.getElementById("task_name") ? document.getElementById("task_name").value.trim() : "",
           priority: document.getElementById("priority") ? document.getElementById("priority").value : "normal",
           timeout: document.getElementById("timeout") ? document.getElementById("timeout").value.trim() : "",
           max_retries: document.getElementById("max_retries") ? Number(document.getElementById("max_retries").value) : 3,
           retry_delay: document.getElementById("retry_delay") ? Number(document.getElementById("retry_delay").value) : 60,
-          scheduled_time: document.getElementById("scheduled_time") ? document.getElementById("scheduled_time").value : "",
+          scheduled_time: scheduledTimeVal,
           tags: tags
         };
 

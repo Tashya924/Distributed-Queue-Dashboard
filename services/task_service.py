@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased, joinedload
@@ -28,9 +28,9 @@ def create_task(db: Session, payload: TaskCreate) -> tuple[Task, bool]:
             # Datetime string from input type datetime-local (e.g. 2026-07-02T12:00)
             # Remove Z if it exists for simpler parsing, or just parse fromisoformat
             scheduled_time = datetime.fromisoformat(scheduled_time_str.replace("Z", "+00:00"))
-            if scheduled_time.tzinfo:
-                scheduled_time = scheduled_time.replace(tzinfo=None) # naive comparison
-            if scheduled_time > datetime.utcnow():
+            if not scheduled_time.tzinfo:
+                scheduled_time = scheduled_time.replace(tzinfo=timezone.utc)
+            if scheduled_time > datetime.now(timezone.utc):
                 is_scheduled = True
         except ValueError:
             pass

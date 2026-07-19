@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -56,7 +56,7 @@ def get_worker_details(db: Session) -> list[WorkerDetailRead]:
     ).all()
     first_seen_map: dict[int, datetime] = {wid: ts for wid, ts in first_seen_rows}
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     results: list[WorkerDetailRead] = []
 
     for worker in workers:

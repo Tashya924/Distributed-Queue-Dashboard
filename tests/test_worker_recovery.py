@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timezone, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -12,11 +12,11 @@ def test_recover_dead_workers_and_requeue_running_tasks(
     db_session: Session,
     monkeypatch,
 ) -> None:
-    active_worker = Worker(name="active", status="ONLINE", last_heartbeat=datetime.utcnow())
+    active_worker = Worker(name="active", status="ONLINE", last_heartbeat=datetime.now(timezone.utc))
     stale_worker = Worker(
         name="stale",
         status="ONLINE",
-        last_heartbeat=datetime.utcnow() - timedelta(seconds=worker.STALE_HEARTBEAT_SECONDS + 1),
+        last_heartbeat=datetime.now(timezone.utc) - timedelta(seconds=worker.STALE_HEARTBEAT_SECONDS + 1),
     )
     db_session.add_all([active_worker, stale_worker])
     db_session.commit()

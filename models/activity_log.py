@@ -1,4 +1,5 @@
-from datetime import datetime
+from models.types import UTCDateTime
+from datetime import datetime, timezone
 
 from sqlalchemy import JSON, DateTime, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -14,4 +15,4 @@ class ActivityLog(Base):
     task_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     worker_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
-    timestamp: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+    timestamp: Mapped[datetime] = mapped_column(UTCDateTime, default=lambda: datetime.now(timezone.utc), index=True)

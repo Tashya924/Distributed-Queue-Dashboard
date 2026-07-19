@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -41,7 +41,7 @@ def test_enqueue_ready_dependents_when_dependencies_satisfied(
         type="demo",
         payload={"p": 1},
         status="SUCCESS",
-        started_at=datetime.utcnow(),
+        started_at=datetime.now(timezone.utc),
     )
     dependent = Task(type="demo", payload={"child": True}, status="PENDING")
     db_session.add_all([completed_parent, dependent])

@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timezone, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
@@ -22,7 +22,7 @@ def test_retry_with_exponential_backoff(
     monkeypatch.setattr(worker, "execute_task_work", lambda db, task: (_ for _ in ()).throw(RuntimeError("boom")))
     monkeypatch.setattr(worker, "dead_letter", lambda _: 1)
 
-    before = datetime.utcnow()
+    before = datetime.now(timezone.utc)
     processed = worker.process_next_task(worker_id=1)
 
     assert processed is True

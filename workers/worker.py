@@ -4,7 +4,7 @@ import socket
 import time
 import random
 import concurrent.futures
-from datetime import datetime, timedelta
+from datetime import datetime, timezone, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -32,7 +32,7 @@ logger = logging.getLogger(__name__)
 def register_worker(db: Session, worker_name: str) -> Worker:
     worker = db.execute(select(Worker).where(Worker.name == worker_name)).scalar_one_or_none()
     if worker is None:
-        worker = Worker(name=worker_name, status="ONLINE", last_heartbeat=datetime.utcnow())
+        worker = Worker(name=worker_name, status="ONLINE", last_heartbeat=datetime.now(timezone.utc))
         db.add(worker)
         db.commit()
         db.refresh(worker)
@@ -40,7 +40,7 @@ def register_worker(db: Session, worker_name: str) -> Worker:
         return worker
 
     worker.status = "ONLINE"
-    worker.last_heartbeat = datetime.utcnow()
+    worker.last_heartbeat = datetime.now(timezone.utc)
     db.add(worker)
     db.commit()
     db.refresh(worker)
@@ -51,7 +51,7 @@ def send_heartbeat(db: Session, worker_id: int) -> None:
     worker = db.execute(select(Worker).where(Worker.id == worker_id)).scalar_one_or_none()
     if worker is None:
         return
-    worker.last_heartbeat = datetime.utcnow()
+    worker.last_heartbeat = datetime.now(timezone.utc)
     worker.status = "ONLINE"
     db.add(worker)
     db.commit()
@@ -127,7 +127,7 @@ def initialize_worker_runtime() -> None:
 
 
 def enqueue_due_retries(db: Session) -> None:
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     due_tasks = db.execute(
         select(Task).where(Task.status == RETRY_STATUS, Task.next_retry_at <= now).with_for_update(skip_locked=True)
     ).scalars().all()
@@ -144,7 +144,7 @@ def enqueue_due_retries(db: Session) -> None:
 
 
 def enqueue_scheduled_tasks(db: Session) -> None:
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     # Find SCHEDULED tasks where scheduled_time <= now
     scheduled_tasks = db.execute(
         select(Task).where(Task.status == "SCHEDULED").with_for_update(skip_locked=True)
@@ -156,8 +156,8 @@ def enqueue_scheduled_tasks(db: Session) -> None:
         if scheduled_time_str:
             try:
                 scheduled_time = datetime.fromisoformat(scheduled_time_str.replace("Z", "+00:00"))
-                if scheduled_time.tzinfo:
-                    scheduled_time = scheduled_time.replace(tzinfo=None)
+                if not scheduled_time.tzinfo:
+                    scheduled_time = scheduled_time.replace(tzinfo=timezone.utc)
                 if scheduled_time <= now:
                     due_tasks.append(task)
             except ValueError:
@@ -178,7 +178,7 @@ def enqueue_scheduled_tasks(db: Session) -> None:
 
 
 def recover_stale_workers(db: Session, current_worker_id: int) -> None:
-    stale_before = datetime.utcnow() - timedelta(seconds=STALE_HEARTBEAT_SECONDS)
+    stale_before = datetime.now(timezone.utc) - timedelta(seconds=STALE_HEARTBEAT_SECONDS)
     stale_workers = db.execute(
         select(Worker).where(
             Worker.id != current_worker_id,
@@ -213,7 +213,7 @@ def recover_stale_workers(db: Session, current_worker_id: int) -> None:
 
 
 def recover_timed_out_running_tasks(db: Session) -> None:
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     # Fetch all running tasks to check timeouts dynamically
     running_tasks = db.execute(
         select(Task).where(Task.status == "RUNNING")
@@ -322,7 +322,7 @@ def process_next_task(worker_id: int) -> bool:
 
         task.status = "RUNNING"
         task.worker_id = worker_id
-        task.started_at = datetime.utcnow()
+        task.started_at = datetime.now(timezone.utc)
         db.add(task)
         db.commit()
         db.refresh(task)
@@ -346,7 +346,7 @@ def process_next_task(worker_id: int) -> bool:
             if task.retries <= max_retries:
                 backoff_seconds = retry_delay
                 task.status = RETRY_STATUS
-                task.next_retry_at = datetime.utcnow() + timedelta(seconds=backoff_seconds)
+                task.next_retry_at = datetime.now(timezone.utc) + timedelta(seconds=backoff_seconds)
                 db.add(task)
                 db.commit()
                 activity_service.log_event(db=db, event_type="retry", task_id=task.id, worker_id=worker_id, details={"retries": task.retries, "backoff_seconds": backoff_seconds})
@@ -409,7 +409,7 @@ def worker_loop(worker_name: str, poll_interval_seconds: int = 1, heartbeat_inte
             worker = db.execute(select(Worker).where(Worker.id == worker_id)).scalar_one_or_none()
             if worker is not None:
                 worker.status = "OFFLINE"
-                worker.last_heartbeat = datetime.utcnow()
+                worker.last_heartbeat = datetime.now(timezone.utc)
                 db.add(worker)
                 db.commit()
                 activity_service.log_event(db=db, event_type="worker_offline", worker_id=worker_id)
