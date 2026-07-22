@@ -2,6 +2,7 @@ import logging
 import os
 import socket
 import time
+import threading
 import random
 import concurrent.futures
 from datetime import datetime, timezone, timedelta
@@ -184,7 +185,7 @@ def recover_stale_workers(db: Session, current_worker_id: int) -> None:
             Worker.id != current_worker_id,
             Worker.status == "ONLINE",
             Worker.last_heartbeat < stale_before,
-        )
+        ).with_for_update(skip_locked=True)
     ).scalars().all()
 
     if not stale_workers:
@@ -311,8 +312,13 @@ def process_next_task(worker_id: int) -> bool:
     logger.info("Processing task", extra={"task_id": task_id, "worker_id": worker_id})
 
     with SessionLocal() as db:
-        task = db.execute(select(Task).where(Task.id == task_id)).scalar_one_or_none()
+        task = db.execute(
+            select(Task).where(Task.id == task_id).with_for_update(skip_locked=True)
+        ).scalar_one_or_none()
         if task is None:
+            return False
+
+        if task.status not in PENDING_STATUSES:
             return False
 
         if not dependencies_completed(db, task.id):
@@ -385,16 +391,22 @@ def worker_loop(worker_name: str, poll_interval_seconds: int = 1, heartbeat_inte
         worker_id = worker.id
         logger.info("Worker registered", extra={"worker_id": worker_id, "worker_name": worker_name})
 
-    next_heartbeat = time.monotonic() + heartbeat_interval_seconds
+    stop_event = threading.Event()
+
+    def heartbeat_daemon() -> None:
+        while not stop_event.is_set():
+            try:
+                with SessionLocal() as session:
+                    send_heartbeat(db=session, worker_id=worker_id)
+            except Exception as e:
+                logger.error(f"Failed to send heartbeat for {worker_name}: {e}")
+            stop_event.wait(heartbeat_interval_seconds)
+
+    heartbeat_thread = threading.Thread(target=heartbeat_daemon, daemon=True)
+    heartbeat_thread.start()
 
     try:
         while True:
-            now = time.monotonic()
-            if now >= next_heartbeat:
-                with SessionLocal() as db:
-                    send_heartbeat(db=db, worker_id=worker_id)
-                next_heartbeat = now + heartbeat_interval_seconds
-
             with SessionLocal() as db:
                 enqueue_scheduled_tasks(db=db)
                 enqueue_due_retries(db=db)
@@ -405,6 +417,8 @@ def worker_loop(worker_name: str, poll_interval_seconds: int = 1, heartbeat_inte
             if not processed:
                 time.sleep(poll_interval_seconds)
     finally:
+        stop_event.set()
+        heartbeat_thread.join(timeout=1.0)
         with SessionLocal() as db:
             worker = db.execute(select(Worker).where(Worker.id == worker_id)).scalar_one_or_none()
             if worker is not None:
