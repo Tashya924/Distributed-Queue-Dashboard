@@ -336,9 +336,23 @@ def process_next_task(worker_id: int) -> bool:
 
         try:
             execute_task_work(db, task)
-            task.error = None
+            error_msg = None
         except Exception as e:
-            task.error = str(e)
+            error_msg = str(e)
+
+        # Atomically verify ownership before saving final state
+        with db.no_autoflush:
+            current_owner = db.execute(
+                select(Task.worker_id, Task.status).where(Task.id == task.id).with_for_update()
+            ).first()
+
+        if not current_owner or current_owner.worker_id != worker_id or current_owner.status != "RUNNING":
+            logger.warning("Worker lost ownership of task due to timeout, discarding results", extra={"task_id": task.id})
+            db.rollback()
+            return True
+
+        if error_msg is not None:
+            task.error = error_msg
             task.retries += 1
             activity_service.log_event(db=db, event_type="failed", task_id=task.id, worker_id=worker_id, details={"error": task.error})
 
